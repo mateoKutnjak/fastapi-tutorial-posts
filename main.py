@@ -5,6 +5,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from schemas import PostCreate, PostResponse
+
 app = FastAPI()
 
 # * Where are static files located
@@ -54,20 +56,21 @@ posts = [
 # * and passing a dictionary of data to the template.
 
 
-@app.get("/")
-@app.get("/home")
+@app.get("/", include_in_schema=False)
+@app.get("/home", include_in_schema=False)
 def home(request: Request):
     return templates.TemplateResponse(
         request, "home.html", {"posts": posts, "title": "These are my posts!"}
     )
 
 
-# * In templates we can use url_for where we 
-# * put function name to generate the URL for 
+# * In templates we can use url_for where we
+# * put function name to generate the URL for
 # * that function. Example:
 # * <a href="{{ url_for('post_page', post_id=post.id) }}">Home</a>
 
-@app.get("/posts/{post_id}")
+
+@app.get("/posts/{post_id}", include_in_schema=False)
 def post_page(request: Request, post_id: int):
     for post in posts:
         if post["id"] == post_id:
@@ -79,13 +82,18 @@ def post_page(request: Request, post_id: int):
     raise HTTPException(status_code=404, detail="Post not found")
 
 
+# * response_model=PostResponse for validating and converting
+# * If there are extra fields - filtered out
+# * If there are missing fields - error
+# * If there are fields with wrong types - error
 
-@app.get("/api/posts")
+
+@app.get("/api/posts", response_model=list[PostResponse])
 def get_posts():
     return posts
 
 
-@app.get("/api/posts/{post_id}")
+@app.get("/api/posts/{post_id}", response_model=PostResponse)
 def get_post(post_id: int):
     for post in posts:
         if post.get("id") == post_id:
@@ -93,10 +101,31 @@ def get_post(post_id: int):
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
 
 
+# * Notice status_code in decorator
+
+@app.post(
+    "/api/posts",
+    response_model=PostResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_post(post: PostCreate):
+    new_id = max(p["id"] for p in posts) + 1 if posts else 1
+    new_post = {
+        "id": new_id,
+        "author": post.author,
+        "title": post.title,
+        "content": post.content,
+        "date_posted": "April 23, 2025",
+    }
+    posts.append(new_post)
+    return new_post
+
+
 # * Error handling with different decorator for different exceptions
 # * Notice parameters we receive (request and exception)
-# * Handles all HTTP exceptions, including 404, 500, etc. 
+# * Handles all HTTP exceptions, including 404, 500, etc.
 # * for both API and HTML routes.
+
 
 @app.exception_handler(StarletteHTTPException)
 def general_http_exception_handler(request: Request, exception: StarletteHTTPException):
@@ -122,10 +151,12 @@ def general_http_exception_handler(request: Request, exception: StarletteHTTPExc
         status_code=exception.status_code,
     )
 
-# * Validation errors for routes like 
+
+# * Validation errors for routes like
 # * /api/posts/string
-# * This only handles 422 error 
+# * This only handles 422 error
 # * Notice decorator which receives RequestValidationError instead of StarletteHTTPException
+
 
 @app.exception_handler(RequestValidationError)
 def validation_exception_handler(request: Request, exception: RequestValidationError):
