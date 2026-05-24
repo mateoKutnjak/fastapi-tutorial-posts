@@ -1,11 +1,22 @@
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, HTTPException, Request, status, Depends
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from schemas import PostCreate, PostResponse
+from models import User, Post
+from schemas import PostCreate, PostResponse, UserCreate, UserResponse
+
+from typing import Annotated
+
+from sqlalchemy.orm import Session
+from sqlalchemy import select
+
+from database import get_db, Base, engine
+
+# * Create the database tables based on the models defined in models.py
+Base.metadata.create_all(bind=engine)
 
 app = FastAPI()
 
@@ -15,25 +26,10 @@ app = FastAPI()
 # * Third argument: name for referencing inside templates
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
+app.mount("/media", StaticFiles(directory="media"), name="media")
+
 # * Where are templates located
 templates = Jinja2Templates(directory="templates")
-
-posts = [
-    {
-        "id": 1,
-        "author": "Corey Schafer",
-        "title": "FastAPI is Awesome",
-        "content": "This framework is really easy to use and super fast.",
-        "date_posted": "April 20, 2025",
-    },
-    {
-        "id": 2,
-        "author": "Jane Doe",
-        "title": "Python is Great for Web Development",
-        "content": "Python is a great language for web development, and FastAPI makes it even better.",
-        "date_posted": "April 21, 2025",
-    },
-]
 
 # * We can stack multiple decorators on a single
 # * function to allow it to handle multiple routes.
@@ -56,11 +52,15 @@ posts = [
 # * and passing a dictionary of data to the template.
 
 
-@app.get("/", include_in_schema=False)
-@app.get("/home", include_in_schema=False)
-def home(request: Request):
+@app.get("/", include_in_schema=False, name="home")
+@app.get("/posts", include_in_schema=False, name="posts")
+def home(request: Request, db: Annotated[Session, Depends(get_db)]):
+    result = db.execute(select(Post))
+    posts = result.scalars().all()
     return templates.TemplateResponse(
-        request, "home.html", {"posts": posts, "title": "These are my posts!"}
+        request,
+        "home.html",
+        {"posts": posts, "title": "Home"},
     )
 
 
@@ -71,15 +71,92 @@ def home(request: Request):
 
 
 @app.get("/posts/{post_id}", include_in_schema=False)
-def post_page(request: Request, post_id: int):
-    for post in posts:
-        if post["id"] == post_id:
-            return templates.TemplateResponse(
-                request, "post.html", {"post": post, "title": post["title"]}
-            )
+def post_page(request: Request, post_id: int, db: Annotated[Session, Depends(get_db)]):
+    result = db.execute(select(Post).where(Post.id == post_id))
+    post = result.scalars().first()
+    if post:
+        title = post.title[:50]
+        return templates.TemplateResponse(
+            request,
+            "post.html",
+            {"post": post, "title": title},
+        )
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
 
-    # ! Do not forget to raise HttpException
-    raise HTTPException(status_code=404, detail="Post not found")
+
+# * Assigning the name to access it in templates
+@app.get("/users/{user_id}/posts", include_in_schema=False, name="user_posts")
+def user_posts_page(
+    request: Request,
+    user_id: int,
+    db: Annotated[Session, Depends(get_db)],
+):
+    result = db.execute(select(User).where(User.id == user_id))
+    user = result.scalars().first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+
+    result = db.execute(select(Post).where(Post.user_id == user_id))
+    posts = result.scalars().all()
+    return templates.TemplateResponse(
+        request,
+        "user_posts.html",
+        {"posts": posts, "user": user, "title": f"{user.username}'s Posts"},
+    )
+
+
+@app.post(
+    "/api/users",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_user(
+    user: UserCreate,
+    # * Dependency injection for getting a database session
+    db: Annotated[Session, Depends(get_db)],
+):
+    # * result is of type Result which is a wrapper around the actual query result
+    result = db.execute(select(User).where(User.username == user.username))
+    existing_user = result.scalar_one_or_none()
+
+    if existing_user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Username already exists. Please choose a different username.",
+        )
+
+    # * result is of type Result which is a wrapper around the actual query result
+    result = db.execute(select(User).where(User.email == user.email))
+    existing_user = result.scalar_one_or_none()
+
+    if existing_user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email already exists. Please choose a different email.",
+        )
+
+    new_user = User(username=user.username, email=user.email)
+
+    db.add(new_user)
+    db.commit()
+    # * Refresh the instance to get the generated id and other attributes
+    db.refresh(new_user)
+
+    return new_user
+
+
+@app.get("/api/users/{user_id}", response_model=UserResponse)
+def get_user(user_id: int, db: Annotated[Session, Depends(get_db)]):
+    result = db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+
+    if user:
+        return user
+
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
 
 # * response_model=PostResponse for validating and converting
@@ -89,36 +166,60 @@ def post_page(request: Request, post_id: int):
 
 
 @app.get("/api/posts", response_model=list[PostResponse])
-def get_posts():
+def get_posts(db: Annotated[Session, Depends(get_db)]):
+    result = db.execute(select(Post))
+    posts = result.scalars().all()
     return posts
 
 
 @app.get("/api/posts/{post_id}", response_model=PostResponse)
-def get_post(post_id: int):
-    for post in posts:
-        if post.get("id") == post_id:
-            return post
+def get_post(post_id: int, db: Annotated[Session, Depends(get_db)]):
+    result = db.execute(select(Post).where(Post.id == post_id))
+    post = result.scalars().first()
+    if post:
+        return post
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
 
 
 # * Notice status_code in decorator
-
 @app.post(
     "/api/posts",
     response_model=PostResponse,
     status_code=status.HTTP_201_CREATED,
 )
-def create_post(post: PostCreate):
-    new_id = max(p["id"] for p in posts) + 1 if posts else 1
-    new_post = {
-        "id": new_id,
-        "author": post.author,
-        "title": post.title,
-        "content": post.content,
-        "date_posted": "April 23, 2025",
-    }
-    posts.append(new_post)
+def create_post(post: PostCreate, db: Annotated[Session, Depends(get_db)]):
+    result = db.execute(select(User).where(User.id == post.user_id))
+    user = result.scalars().first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+
+    new_post = Post(
+        title=post.title,
+        content=post.content,
+        user_id=post.user_id,
+    )
+    db.add(new_post)
+    db.commit()
+    db.refresh(new_post)
     return new_post
+
+
+@app.get("/api/users/{user_id}/posts", response_model=list[PostResponse])
+def get_user_posts(user_id: int, db: Annotated[Session, Depends(get_db)]):
+    result = db.execute(select(User).where(User.id == user_id))
+    user = result.scalars().first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+
+    result = db.execute(select(Post).where(Post.user_id == user_id))
+    posts = result.scalars().all()
+    return posts
 
 
 # * Error handling with different decorator for different exceptions
