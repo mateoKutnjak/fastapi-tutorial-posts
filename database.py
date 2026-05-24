@@ -9,12 +9,13 @@ SQLALCHEMY_DATABASE_URL = "sqlite:///./blog.db"
 
 engine = create_engine(
     SQLALCHEMY_DATABASE_URL,
+
+    # * This is SQLite specific
     connect_args={"check_same_thread": False},
 )
 
 # * SessionLocal is a factory for creating new database sessions
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
 
 class Base(DeclarativeBase):
     pass

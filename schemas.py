@@ -13,6 +13,12 @@ class UserBase(BaseModel):
 class UserCreate(UserBase):
     pass
 
+class UserUpdate(UserBase):
+    # * Override the fields to make them optional for update
+    username: str | None = Field(default=None, min_length=1, max_length=50)
+    email: EmailStr | None = Field(default=None, max_length=120)
+    image_file: str | None = Field(default=None, max_length=200)
+
 
 class UserResponse(UserBase):
     # * Will be used when we add database and will
@@ -33,6 +39,12 @@ class PostBase(BaseModel):
 
 class PostCreate(PostBase):
     user_id: int
+
+
+class PostUpdate(PostBase):
+    # * Override the fields to make them optional for update
+    title: str | None = Field(default=None, min_length=1, max_length=100)
+    content: str | None = Field(default=None, min_length=1)
 
 
 class PostResponse(PostBase):
