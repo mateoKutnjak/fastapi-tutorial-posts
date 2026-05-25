@@ -155,6 +155,24 @@ async def user_posts_page(
     )
 
 
+@app.get("/login", include_in_schema=False)
+async def login_page(request: Request):
+    return templates.TemplateResponse(
+        request,
+        "login.html",
+        {"title": "Login"},
+    )
+
+
+@app.get("/register", include_in_schema=False)
+async def register_page(request: Request):
+    return templates.TemplateResponse(
+        request,
+        "register.html",
+        {"title": "Register"},
+    )
+
+
 # * Error handling with different decorator for different exceptions
 # * Notice parameters we receive (request and exception)
 # * Handles all HTTP exceptions, including 404, 500, etc.

@@ -1,20 +1,38 @@
+from datetime import timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from fastapi.security import OAuth2PasswordRequestForm
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from auth import (
+    create_access_token,
+    hash_password,
+    verify_password,
+    oauth2_scheme,
+    verify_access_token,
+)
 import models
 from database import get_db
-from schemas import PostResponse, UserCreate, UserResponse, UserUpdate
+from schemas import (
+    PostResponse,
+    Token,
+    UserCreate,
+    UserPrivateResponse,
+    UserPublicResponse,
+    UserUpdate,
+)
+
+from config import settings
 
 router = APIRouter()
 
 
 @router.post(
     "",
-    response_model=UserResponse,
+    response_model=UserPrivateResponse,
     status_code=status.HTTP_201_CREATED,
 )
 async def create_user(
@@ -23,8 +41,11 @@ async def create_user(
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
     # * result is of type Result which is a wrapper around the actual query result
+    # * func.lower to make string lowercase
     result = await db.execute(
-        select(models.User).where(models.User.username == user.username)
+        select(models.User).where(
+            func.lower(models.User.username) == user.username.lower()
+        )
     )
     existing_user = result.scalar_one_or_none()
 
@@ -36,7 +57,7 @@ async def create_user(
 
     # * result is of type Result which is a wrapper around the actual query result
     result = await db.execute(
-        select(models.User).where(models.User.email == user.email)
+        select(models.User).where(func.lower(models.User.email) == user.email.lower())
     )
     existing_user = result.scalar_one_or_none()
 
@@ -46,7 +67,11 @@ async def create_user(
             detail="Email already exists. Please choose a different email.",
         )
 
-    new_user = models.User(username=user.username, email=user.email)
+    new_user = models.User(
+        username=user.username,
+        email=user.email.lower(),
+        password_hash=hash_password(user.password),
+    )
 
     # * .add does not need await
     db.add(new_user)
@@ -58,7 +83,77 @@ async def create_user(
     return new_user
 
 
-@router.get("/{user_id}", response_model=UserResponse)
+## login_for_access_token
+@router.post("/token", response_model=Token)
+async def login_for_access_token(
+    form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    # Look up user by email (case-insensitive)
+    # Note: OAuth2PasswordRequestForm uses "username" field, but we treat it as email
+    result = await db.execute(
+        select(models.User).where(
+            func.lower(models.User.email) == form_data.username.lower(),
+        ),
+    )
+    user = result.scalars().first()
+
+    # Verify user exists and password is correct
+    # Don't reveal which one failed (security best practice)
+    if not user or not verify_password(form_data.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Create access token with user id as subject
+    access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
+    access_token = create_access_token(
+        data={"sub": str(user.id)},
+        expires_delta=access_token_expires,
+    )
+    return Token(access_token=access_token, token_type="bearer")
+
+
+@router.get("/me", response_model=UserPrivateResponse)
+async def get_current_user(
+    token: Annotated[str, Depends(oauth2_scheme)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Get the currently authenticated user."""
+    user_id = verify_access_token(token)
+    if user_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Validate user_id is a valid integer (defense against malformed JWT)
+    try:
+        user_id_int = int(user_id)
+    except TypeError, ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    result = await db.execute(
+        select(models.User).where(models.User.id == user_id_int),
+    )
+    user = result.scalars().first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not found",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
+
+
+@router.get("/{user_id}", response_model=UserPublicResponse)
 async def get_user(user_id: int, db: Annotated[AsyncSession, Depends(get_db)]):
     result = await db.execute(select(models.User).where(models.User.id == user_id))
     user = result.scalar_one_or_none()
@@ -69,7 +164,7 @@ async def get_user(user_id: int, db: Annotated[AsyncSession, Depends(get_db)]):
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
 
-@router.patch("/{user_id}", response_model=UserResponse)
+@router.patch("/{user_id}", response_model=UserPrivateResponse)
 async def update_user(
     user_id: int,
     user_data: UserUpdate,
@@ -85,7 +180,9 @@ async def update_user(
 
     if user_data.username and user_data.username != user.username:
         result = await db.execute(
-            select(models.User).where(models.User.username == user_data.username)
+            select(models.User).where(
+                func.lower(models.User.username) == user_data.username.lower()
+            )
         )
         existing_user = result.scalar_one_or_none()
 
@@ -96,8 +193,10 @@ async def update_user(
             )
 
     if user_data.email and user_data.email != user.email:
-        result = db.execute(
-            select(models.User).where(models.User.email == user_data.email)
+        result = await db.execute(
+            select(models.User).where(
+                func.lower(models.User.email) == user_data.email.lower()
+            )
         )
         existing_user = result.scalar_one_or_none()
 

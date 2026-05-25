@@ -4,14 +4,16 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 # * Fields that are not required have default values
 
+class Token(BaseModel):
+    access_token: str
+    token_type: str
 
 class UserBase(BaseModel):
     username: str = Field(min_length=1, max_length=50)
     email: EmailStr = Field(max_length=120)
 
-
 class UserCreate(UserBase):
-    pass
+    password: str = Field(min_length=6)
 
 class UserUpdate(UserBase):
     # * Override the fields to make them optional for update
@@ -20,15 +22,21 @@ class UserUpdate(UserBase):
     image_file: str | None = Field(default=None, max_length=200)
 
 
-class UserResponse(UserBase):
+class UserPublicResponse(UserBase):
     # * Will be used when we add database and will
     # * need to access attributes of the model
     # * using dot notation (user.id instead of user["id"])
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    username: str
     image_file: str | None
     image_path: str
+
+
+class UserPrivateResponse(UserPublicResponse):
+    # * Inherits all fields from UserPublicResponse and adds email
+    email: EmailStr
 
 
 class PostBase(BaseModel):
@@ -56,4 +64,4 @@ class PostResponse(PostBase):
     id: int
     user_id: int
     date_posted: datetime
-    author: UserResponse
+    author: UserPublicResponse
