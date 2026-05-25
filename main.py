@@ -28,7 +28,7 @@ from config import settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    
+
 
     yield
 
@@ -43,8 +43,6 @@ app = FastAPI(lifespan=lifespan)
 # * Second argument: the directory where the static files are located
 # * Third argument: name for referencing inside templates
 app.mount("/static", StaticFiles(directory="static"), name="static")
-
-app.mount("/media", StaticFiles(directory="media"), name="media")
 
 # * Where are templates located
 templates = Jinja2Templates(directory="templates")

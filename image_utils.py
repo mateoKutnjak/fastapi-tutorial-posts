@@ -4,14 +4,31 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-# * Where do we store images (already mounted in main.py)
-PROFILE_PICS_DIR = Path("media/profile_pics")
+import boto3
+from starlette.concurrency import run_in_threadpool
 
-# * Image procesing is CPU intensive, so we run it in a
-# * separate thread using run_in_executor
+from config import settings
 
 
-def process_profile_image(content: bytes) -> str:
+def _get_s3_client():
+    return boto3.client(
+        "s3",
+        region_name=settings.s3_region,
+        aws_access_key_id=(
+            settings.s3_access_key_id.get_secret_value()
+            if settings.s3_access_key_id
+            else None
+        ),
+        aws_secret_access_key=(
+            settings.s3_secret_access_key.get_secret_value()
+            if settings.s3_secret_access_key
+            else None
+        ),
+        endpoint_url=settings.s3_endpoint_url,
+    )
+
+
+def process_profile_image(content: bytes) -> tuple[bytes, str]:
     with Image.open(BytesIO(content)) as original:
         img = ImageOps.exif_transpose(original)
 
@@ -22,21 +39,35 @@ def process_profile_image(content: bytes) -> str:
 
         filename = f"{uuid.uuid4().hex}.jpg"
 
-        # * Append filename to the directory path
-        filepath = PROFILE_PICS_DIR / filename
+        output = BytesIO()
+        img.save(output, "JPEG", quality=85, optimize=True)
+        output.seek(0)
 
-        # * Check if directory exists
-        PROFILE_PICS_DIR.mkdir(parents=True, exist_ok=True)
-
-        img.save(filepath, "JPEG", quality=85, optimize=True)
-
-    return filename
+    return output.read(), filename
 
 
-def delete_profile_image(filename: str | None) -> None:
+def _upload_to_s3(file_bytes: bytes, key: str) -> None:
+    s3 = _get_s3_client()
+    s3.upload_fileobj(
+        BytesIO(file_bytes),
+        settings.s3_bucket_name,
+        key,
+        ExtraArgs={"ContentType": "image/jpeg"},
+    )
+
+
+def _delete_from_s3(key: str) -> None:
+    s3 = _get_s3_client()
+    s3.delete_object(Bucket=settings.s3_bucket_name, Key=key)
+
+
+async def upload_profile_image(file_bytes: bytes, filename: str) -> None:
+    key = f"profile_pics/{filename}"
+    await run_in_threadpool(_upload_to_s3, file_bytes, key)
+
+
+async def delete_profile_image(filename: str | None) -> None:
     if filename is None:
         return
-
-    filepath = PROFILE_PICS_DIR / filename
-    if filepath.exists():
-        filepath.unlink()
+    key = f"profile_pics/{filename}"
+    await run_in_threadpool(_delete_from_s3, key)
