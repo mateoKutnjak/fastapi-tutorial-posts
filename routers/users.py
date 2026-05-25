@@ -436,7 +436,7 @@ async def reset_password(
             detail="Invalid or expired reset token",
         )
 
-    if reset_token.expires_at.replace(tzinfo=UTC) < datetime.now(UTC):
+    if reset_token.expires_at < datetime.now(UTC):
         await db.delete(reset_token)
         await db.commit()
         raise HTTPException(
@@ -469,6 +469,7 @@ async def reset_password(
     return {
         "message": "Password reset successfully. You can now log in with your new password."
     }
+
 
 # * This endpoint allows users to change their password while logged in
 @router.patch("/me/password", status_code=status.HTTP_200_OK)

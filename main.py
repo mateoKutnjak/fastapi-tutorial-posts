@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy import func, select
 
-from database import get_db, Base, engine
+from database import get_db, engine
 import models
 from routers import posts, users
 from config import settings
@@ -28,8 +28,8 @@ from config import settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    
+
     yield
 
     # * If we want to do any cleanup after the application is shut down, we can

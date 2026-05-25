@@ -2,19 +2,11 @@
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
 
-# * SQLALCHEMY_DATABASE_URL is the connection string for the database
-# * If we want to change the database, we just need to change this
-# * string and the rest of the code will work without any changes
-
-# * +aiosqlite is the async version of sqlite, it allows us to use 
-# * async/await with SQLite
-
-SQLALCHEMY_DATABASE_URL = "sqlite+aiosqlite:///./blog.db"
+from config import settings
 
 engine = create_async_engine(
-    SQLALCHEMY_DATABASE_URL,
-    # * This is SQLite specific
-    connect_args={"check_same_thread": False},
+    settings.database_url,
+    echo=True,  # * Log SQL queries for debugging
 )
 
 # * AsyncSessionLocal is a factory for creating new database sessions

@@ -84,6 +84,10 @@ class Post(Base):
         default=lambda: datetime.now(UTC),
     )
 
+    # * When adding a new column to an existing model, use server_default 
+    # * to set the default value for EXISTING ROWS
+    likes: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
     author: Mapped[User] = relationship(back_populates="posts")
 
 
