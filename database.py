@@ -1,21 +1,24 @@
 ## database.py
-from sqlalchemy import create_engine
-from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
+from sqlalchemy.orm import DeclarativeBase
 
 # * SQLALCHEMY_DATABASE_URL is the connection string for the database
 # * If we want to change the database, we just need to change this
 # * string and the rest of the code will work without any changes
-SQLALCHEMY_DATABASE_URL = "sqlite:///./blog.db"
 
-engine = create_engine(
+# * +aiosqlite is the async version of sqlite, it allows us to use 
+# * async/await with SQLite
+
+SQLALCHEMY_DATABASE_URL = "sqlite+aiosqlite:///./blog.db"
+
+engine = create_async_engine(
     SQLALCHEMY_DATABASE_URL,
-
     # * This is SQLite specific
     connect_args={"check_same_thread": False},
 )
 
-# * SessionLocal is a factory for creating new database sessions
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+# * AsyncSessionLocal is a factory for creating new database sessions
+AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
 class Base(DeclarativeBase):
     pass
@@ -25,6 +28,6 @@ class Base(DeclarativeBase):
 # * We use a generator function that yields a database session and
 # * then closes it after the request is done. This ensures that we
 # * do not have any open database sessions that are not being used.
-def get_db():
-    with SessionLocal() as db:
-        yield db
+async def get_db():
+    async with AsyncSessionLocal() as session:
+        yield session

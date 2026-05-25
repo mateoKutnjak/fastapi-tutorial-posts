@@ -12,3 +12,5 @@ decorator for handling exception
 
 @app.exception_handler(ScarletteHTTPException)
 def route_name(request: Request, exception: R)
+
+running route as def 
